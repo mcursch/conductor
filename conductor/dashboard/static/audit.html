@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor · Audit</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg:#0f1117; --panel:#181b24; --panel2:#1f2330; --border:#2a2f3d;
+    --text:#e6e8ee; --muted:#8b91a3;
+    --accent:#6ea8fe; --ok:#4ade80; --warn:#fbbf24; --err:#f87171; --purple:#a78bfa;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);
+       font:14px/1.6 ui-sans-serif,system-ui,sans-serif;}
+  header{padding:16px 28px;border-bottom:1px solid var(--border);display:flex;
+         align-items:baseline;gap:14px;}
+  header h1{font-size:18px;margin:0;}
+  .grow{flex:1;}
+  main{max-width:1000px;margin:0 auto;padding:22px 28px 80px;}
+  h2{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;
+     margin:26px 0 12px;}
+  .pill{font-size:12px;padding:2px 10px;border-radius:99px;border:1px solid var(--border);
+        color:var(--muted);}
+  .pill.blocker{color:var(--err);border-color:var(--err);}
+  .pill.major{color:var(--warn);border-color:var(--warn);}
+  .pill.minor{color:var(--muted);}
+  .summary{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 4px;}
+  .metric{background:var(--panel);border:1px solid var(--border);border-radius:10px;
+          padding:10px 16px;min-width:96px;}
+  .metric .n{font-size:22px;font-weight:600;}
+  .metric .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;}
+  .metric.blocker .n{color:var(--err);} .metric.major .n{color:var(--warn);}
+  .metric.minor .n{color:var(--text);}
+  .card{background:var(--panel);border:1px solid var(--border);border-left:3px solid var(--border);
+        border-radius:0 8px 8px 0;padding:12px 16px;margin-bottom:9px;}
+  .card.blocker{border-left-color:var(--err);} .card.major{border-left-color:var(--warn);}
+  .card.minor{border-left-color:var(--muted);}
+  .card .top{display:flex;align-items:center;gap:10px;}
+  .card .title{font-size:15px;font-weight:500;flex:1;}
+  .card .file{font-family:ui-monospace,monospace;font-size:12px;color:var(--accent);}
+  .card .detail{color:var(--text);margin:6px 0 4px;}
+  .card .fix{color:var(--muted);font-size:13px;}
+  .card .fix b{color:var(--ok);font-weight:500;}
+  .cat-head{display:flex;align-items:center;gap:8px;}
+  .spinner{display:inline-block;width:11px;height:11px;border:2px solid var(--accent);
+           border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite;}
+  @keyframes spin{to{transform:rotate(360deg);}}
+  .muted{color:var(--muted);}
+  a{color:var(--accent);text-decoration:none;}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 Conductor · Audit</h1>
+  <span id="repo" class="muted"></span>
+  <span class="grow"></span>
+  <span id="status" class="muted"></span>
+</header>
+<main>
+  <div id="summary"></div>
+  <div id="body"></div>
+</main>
+
+<script>
+const CATS = {
+  breakage: '🔴 Currently broken',
+  missing:  '🧩 Unfinished / needs implementing',
+  todo:     '📝 TODO / FIXME comments',
+  bug:      '🐛 Likely bugs & security',
+  quality:  '✨ Quality',
+};
+const SEV_ORDER = { blocker:0, major:1, minor:2 };
+
+function el(html){const t=document.createElement('template');t.innerHTML=html.trim();return t.content.firstChild;}
+
+function render(d){
+  document.getElementById('repo').textContent = d.repo ? d.repo : '';
+  const status = document.getElementById('status');
+  const summary = document.getElementById('summary');
+  const body = document.getElementById('body');
+
+  if(!d.done){
+    status.innerHTML = '<span class="spinner"></span> &nbsp;auditing…';
+    if(!body.dataset.seeded){ body.innerHTML = '<p class="muted">Running breakage, completeness, and bug lenses…</p>'; }
+    return;
+  }
+  status.textContent = `done · ~$${(d.cost||0).toFixed(2)}`;
+  body.dataset.seeded = '1';
+
+  const f = (d.findings||[]).slice().sort((a,b)=>(SEV_ORDER[a.severity]??3)-(SEV_ORDER[b.severity]??3));
+  if(f.length===0){
+    summary.innerHTML='';
+    body.innerHTML = '<div class="card"><div class="title">No flaws found across all lenses 🎉</div></div>';
+    return;
+  }
+
+  // summary metrics
+  const counts = {blocker:0,major:0,minor:0};
+  for(const x of f){ counts[x.severity] = (counts[x.severity]||0)+1; }
+  summary.innerHTML = '';
+  const wrap = el('<div class="summary"></div>');
+  wrap.appendChild(metric('total', f.length, 'findings'));
+  for(const s of ['blocker','major','minor']) if(counts[s]) wrap.appendChild(metric(s, counts[s], s));
+  summary.appendChild(wrap);
+
+  // grouped by category
+  const byCat={};
+  for(const x of f){ (byCat[x.category||'other'] ||= []).push(x); }
+  body.innerHTML='';
+  for(const cat of Object.keys(byCat)){
+    body.appendChild(el(`<h2 class="cat-head">${CATS[cat]||cat} <span class="muted">(${byCat[cat].length})</span></h2>`));
+    for(const x of byCat[cat]) body.appendChild(card(x));
+  }
+}
+
+function metric(cls,n,label){
+  const m=el(`<div class="metric ${cls}"><div class="n"></div><div class="l"></div></div>`);
+  m.querySelector('.n').textContent=n; m.querySelector('.l').textContent=label; return m;
+}
+function card(x){
+  const sev=x.severity||'minor';
+  const c=el(`<div class="card ${sev}">
+    <div class="top">
+      <span class="pill ${sev}">${sev}</span>
+      <span class="title"></span>
+      <span class="file"></span>
+    </div>
+    <div class="detail"></div>
+    <div class="fix"></div>
+  </div>`);
+  c.querySelector('.title').textContent = x.title || '';
+  c.querySelector('.file').textContent = x.file && x.file!=='-' ? x.file : '';
+  c.querySelector('.detail').textContent = x.detail || '';
+  if(x.suggestion){ c.querySelector('.fix').innerHTML = '<b>Fix:</b> '; c.querySelector('.fix').append(x.suggestion); }
+  return c;
+}
+
+async function refresh(){
+  try{ const d = await (await fetch('/api/audit')).json(); render(d); }catch{}
+}
+refresh();
+const timer=setInterval(async()=>{
+  const d = await (await fetch('/api/audit')).json();
+  render(d);
+  if(d.done) clearInterval(timer);
+}, 2000);
+</script>
+</body>
+</html>

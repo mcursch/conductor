@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conductor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg: #0f1117; --panel: #181b24; --panel2: #1f2330; --border: #2a2f3d;
+    --text: #e6e8ee; --muted: #8b91a3;
+    --accent: #6ea8fe; --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; }
+  header { padding: 16px 28px; border-bottom: 1px solid var(--border);
+           display: flex; align-items: baseline; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; }
+  .grow { flex: 1; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 28px 80px; }
+  h2 { font-size: 13px; color: var(--muted); text-transform: uppercase;
+       letter-spacing: .08em; margin: 26px 0 12px; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  /* ---- phase rail ---- */
+  #rail { display: flex; align-items: center; gap: 0; margin: 8px 0 4px;
+          background: var(--panel); border: 1px solid var(--border);
+          border-radius: 12px; padding: 14px 18px; overflow-x: auto; }
+  .pnode { display: flex; flex-direction: column; align-items: center; gap: 6px;
+           min-width: 84px; position: relative; }
+  .pdot { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+          border: 2px solid var(--border); background: var(--panel2); font-size: 13px;
+          color: var(--muted); transition: all .4s; }
+  .plabel { font-size: 11px; color: var(--muted); text-transform: uppercase;
+            letter-spacing: .05em; white-space: nowrap; transition: color .4s; }
+  .pconn { flex: 1; height: 2px; background: var(--border); min-width: 24px;
+           margin-bottom: 22px; transition: background .4s; }
+  .pnode.done .pdot { border-color: var(--ok); color: var(--ok); }
+  .pnode.done .plabel { color: var(--text); }
+  .pconn.done { background: var(--ok); }
+  .pnode.active .pdot { border-color: var(--accent); color: var(--accent);
+                        background: rgba(110,168,254,.12); box-shadow: 0 0 0 4px rgba(110,168,254,.12);
+                        animation: pulse 1.6s ease-in-out infinite; }
+  .pnode.active .plabel { color: var(--accent); font-weight: 600; }
+  @keyframes pulse { 0%,100% { box-shadow: 0 0 0 3px rgba(110,168,254,.10); }
+                     50% { box-shadow: 0 0 0 8px rgba(110,168,254,.20); } }
+
+  /* ---- generic cards (summary, epics) ---- */
+  .card { background: var(--panel); border: 1px solid var(--border);
+          border-radius: 10px; padding: 14px 18px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 4px; font-size: 15px; }
+  .card p { margin: 4px 0; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 10px; }
+  button { background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+           border-radius: 7px; padding: 6px 14px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #0b0d12; border: 0; font-weight: 600;
+                   padding: 10px 22px; }
+  button.primary:disabled { opacity: .4; cursor: default; }
+  .approved { outline: 1px solid var(--ok); }
+  .approved-pr { outline: 1px solid var(--purple); }
+  .rejected { opacity: .45; }
+  .badge { font-size: 11px; padding: 2px 9px; border-radius: 99px;
+           border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+  #summary { white-space: pre-wrap; }
+  #startbar { position: sticky; bottom: 0; background: var(--bg);
+              padding: 14px 0; border-top: 1px solid var(--border); }
+  .cost { color: var(--muted); font-size: 12px; }
+
+  /* ---- flow board ---- */
+  #board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr);
+           gap: 10px; align-items: start; overflow-x: auto; padding-bottom: 6px; }
+  .col { background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+         padding: 10px; min-height: 60px; }
+  .col-head { display: flex; align-items: center; gap: 6px; font-size: 12px;
+              text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+              margin-bottom: 8px; }
+  .col-count { margin-left: auto; background: var(--panel2); border: 1px solid var(--border);
+               border-radius: 99px; padding: 0 7px; font-size: 11px; color: var(--text); }
+  .col-accent-ok   .col-head { color: var(--ok); }
+  .col-accent-warn .col-head { color: var(--warn); }
+  .col-accent-run  .col-head { color: var(--accent); }
+  .col-accent-purple .col-head { color: var(--purple); }
+  .tcard { background: var(--panel2); border: 1px solid var(--border); border-left: 3px solid var(--border);
+           border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; cursor: default;
+           will-change: transform; }
+  .tcard:last-child { margin-bottom: 0; }
+  .tcard .tid { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .tcard .ttitle { font-size: 13px; margin: 2px 0 4px; }
+  .tcard .tmeta { font-size: 11px; color: var(--muted); }
+  .tcard.lc-run  { border-left-color: var(--accent); }
+  .tcard.lc-ok   { border-left-color: var(--ok); }
+  .tcard.lc-warn { border-left-color: var(--warn); }
+  .tcard.lc-err  { border-left-color: var(--err); }
+  .tcard.lc-purple { border-left-color: var(--purple); }
+  .tcard.changed { animation: flash .9s ease-out; }
+  @keyframes flash { 0% { box-shadow: 0 0 0 0 rgba(110,168,254,.6); }
+                     100% { box-shadow: 0 0 0 10px rgba(110,168,254,0); } }
+  .spinner { display: inline-block; width: 9px; height: 9px; border: 2px solid var(--accent);
+             border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .empty { color: var(--muted); font-size: 12px; opacity: .5; padding: 4px 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎼 Conductor</h1>
+  <span class="grow"></span>
+  <span id="links"></span>
+</header>
+<main>
+  <div id="rail"></div>
+
+  <section id="summary-section" style="display:none">
+    <h2>Project understanding</h2>
+    <div class="card"><p id="summary"></p></div>
+  </section>
+
+  <section id="epics-section" style="display:none">
+    <h2>Proposed epics</h2>
+    <div id="epics"></div>
+    <div id="startbar" style="display:none">
+      <button class="primary" id="start" disabled>Approve plan &amp; start build</button>
+      <span class="cost" id="start-hint"></span>
+    </div>
+  </section>
+
+  <section id="board-section" style="display:none">
+    <h2>Task flow <span id="board-cost" class="cost"></span></h2>
+    <div id="board"></div>
+  </section>
+
+  <section id="cleanup-section" style="display:none">
+    <h2>Demo cleanup</h2>
+    <div class="card" id="cleanup-card"></div>
+  </section>
+</main>
+
+<script>
+// ---- pipeline phases (orchestration level) ----
+const PHASES = [
+  ['planning', 'Plan'], ['awaiting_approval', 'Approve'], ['decompose', 'Decompose'],
+  ['posting', 'Post'], ['executing', 'Build'], ['done', 'Done'],
+];
+const PHASE_INDEX = {
+  planning: 0, auditing: 0, awaiting_approval: 1, approved: 2, decomposing: 2,
+  posting: 3, executing: 4, merging: 4, done: 5,
+  awaiting_cleanup: 5, cleaning: 5, cleaned: 5,
+};
+
+// ---- task lifecycle columns (task level) ----
+const COLUMNS = [
+  { key: 'queued',       label: 'Queued',      accent: '',       statuses: ['planned', 'posted'] },
+  { key: 'implementing', label: 'Implementing',accent: 'run',    statuses: ['in_progress'] },
+  { key: 'pr',           label: 'PR Open',     accent: 'purple', statuses: ['pr_open'] },
+  { key: 'review',       label: 'In Review',   accent: 'warn',   statuses: ['reviewing'] },
+  { key: 'cleared',      label: 'Cleared ✅',   accent: 'ok',     statuses: ['review_passed'] },
+  { key: 'merged',       label: 'Merged 🎉',   accent: 'ok',     statuses: ['merged'] },
+  { key: 'attention',    label: 'Needs you ⚠', accent: 'warn',   statuses: ['changes_unresolved', 'failed'] },
+];
+const LC_CLASS = {
+  planned: '', posted: '', in_progress: 'lc-run', pr_open: 'lc-purple',
+  reviewing: 'lc-warn', review_passed: 'lc-ok', merged: 'lc-ok',
+  changes_unresolved: 'lc-warn', failed: 'lc-err',
+};
+const STATUS_LABEL = {
+  planned: 'planned', posted: 'posted to Linear', in_progress: 'implementing…',
+  pr_open: 'PR opened', reviewing: 'review cycle', review_passed: 'awaiting human merge',
+  merged: 'merged into base', changes_unresolved: 'unresolved findings', failed: 'failed',
+};
+
+let prevStatus = {};   // task id -> last seen status (for change flash)
+
+async function api(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+function el(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstChild;
+}
+
+// ---------------- phase rail ----------------
+function renderRail(phase) {
+  const cur = PHASE_INDEX[phase] ?? 0;
+  const rail = document.getElementById('rail');
+  rail.innerHTML = '';
+  PHASES.forEach(([key, label], i) => {
+    const state = i < cur ? 'done' : i === cur ? 'active' : '';
+    const node = el(`<div class="pnode ${state}">
+      <div class="pdot">${i < cur ? '✓' : i + 1}</div>
+      <div class="plabel">${label}</div>
+    </div>`);
+    rail.appendChild(node);
+    if (i < PHASES.length - 1) {
+      rail.appendChild(el(`<div class="pconn ${i < cur ? 'done' : ''}"></div>`));
+    }
+  });
+}
+
+// ---------------- epics (approval) ----------------
+async function decide(id, decision) {
+  await api(`/api/epics/${id}/decision`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ decision }),
+  });
+  refresh();
+}
+async function start() {
+  document.getElementById('start').disabled = true;
+  await api('/api/start', { method: 'POST' });
+  refresh();
+}
+function renderEpics(epics, phase) {
+  const awaiting = phase === 'awaiting_approval';
+  const box = document.getElementById('epics');
+  box.innerHTML = '';
+  const DECISION_LABEL = {
+    approved: 'approved · direct', approved_pr: 'approved · PR',
+    rejected: 'rejected', pending: 'pending',
+  };
+  for (const e of epics) {
+    const cls = e.decision === 'approved' ? 'approved'
+      : e.decision === 'approved_pr' ? 'approved-pr'
+      : e.decision === 'rejected' ? 'rejected' : '';
+    const card = el(`<div class="card ${cls}">
+      <div class="row">
+        <div class="grow"><h3></h3><p class="s"></p><p class="r" style="font-size:12px"></p></div>
+        <span class="badge">${DECISION_LABEL[e.decision] || e.decision}</span>
+      </div>
+      <div class="row btns" style="margin-top:8px"></div>
+    </div>`);
+    card.querySelector('h3').textContent = e.title;
+    card.querySelector('.s').textContent = e.summary;
+    card.querySelector('.r').textContent = e.rationale;
+    if (awaiting) {
+      const btns = card.querySelector('.btns');
+      const ap = el('<button>✓ Approve</button>'); ap.onclick = () => decide(e.id, 'approved');
+      const pr = el('<button>✓ Approve &amp; PR</button>'); pr.onclick = () => decide(e.id, 'approved_pr');
+      const rj = el('<button>✗ Reject</button>');  rj.onclick = () => decide(e.id, 'rejected');
+      btns.append(ap, pr, rj);
+    }
+    box.appendChild(card);
+  }
+  const bar = document.getElementById('startbar');
+  bar.style.display = awaiting ? '' : 'none';
+  if (awaiting) {
+    const direct = epics.filter(e => e.decision === 'approved').length;
+    const viapr = epics.filter(e => e.decision === 'approved_pr').length;
+    const n = direct + viapr;
+    document.getElementById('start').disabled = n === 0;
+    document.getElementById('start-hint').textContent =
+      n ? ` ${direct} direct + ${viapr} via PR approved — pending ones will be skipped`
+        : ' approve at least one item';
+    document.getElementById('start').onclick = start;
+  }
+}
+
+// ---------------- task flow board (with FLIP animation) ----------------
+function colKeyFor(status) {
+  const col = COLUMNS.find(c => c.statuses.includes(status));
+  return col ? col.key : 'queued';
+}
+function taskCard(t) {
+  const ident = t.linear_identifier || t.id.slice(0, 6);
+  const lc = LC_CLASS[t.status] || '';
+  let meta = STATUS_LABEL[t.status] || t.status;
+  if (t.status === 'reviewing' && t.review_cycles) meta = `review cycle ${t.review_cycles}`;
+  const spin = (t.status === 'in_progress' || t.status === 'reviewing') ? '<span class="spinner"></span> ' : '';
+  const links = [];
+  if (t.linear_url) links.push(`<a href="${t.linear_url}" target="_blank">Linear</a>`);
+  if (t.pr_url) links.push(`<a href="${t.pr_url}" target="_blank">PR #${t.pr_number}</a>`);
+  const card = el(`<div class="tcard ${lc}" data-id="${t.id}" data-status="${t.status}">
+    <div class="tid"></div>
+    <div class="ttitle"></div>
+    <div class="tmeta">${spin}<span class="ml"></span></div>
+    <div class="tmeta" style="margin-top:3px">${links.join(' · ')}</div>
+  </div>`);
+  card.querySelector('.tid').textContent = ident;
+  card.querySelector('.ttitle').textContent = t.title;
+  card.querySelector('.ml').textContent = t.error ? t.error.slice(0, 80) : meta;
+  return card;
+}
+function renderBoard(tasks) {
+  const board = document.getElementById('board');
+  // 1. capture old card positions for FLIP
+  const old = {};
+  board.querySelectorAll('.tcard').forEach(c => { old[c.dataset.id] = c.getBoundingClientRect(); });
+
+  // 2. rebuild columns
+  board.innerHTML = '';
+  const bucket = {}; COLUMNS.forEach(c => (bucket[c.key] = []));
+  for (const t of tasks) bucket[colKeyFor(t.status)].push(t);
+
+  for (const col of COLUMNS) {
+    const list = bucket[col.key];
+    const colEl = el(`<div class="col col-accent-${col.accent}">
+      <div class="col-head">${col.label}<span class="col-count">${list.length}</span></div>
+      <div class="col-body"></div>
+    </div>`);
+    const body = colEl.querySelector('.col-body');
+    if (list.length === 0) body.appendChild(el('<div class="empty">—</div>'));
+    for (const t of list) body.appendChild(taskCard(t));
+    board.appendChild(colEl);
+  }
+
+  // 3. FLIP + enter/flash animations
+  board.querySelectorAll('.tcard').forEach(c => {
+    const id = c.dataset.id;
+    const prev = old[id];
+    const now = c.getBoundingClientRect();
+    if (prev) {
+      const dx = prev.left - now.left, dy = prev.top - now.top;
+      if (dx || dy) {
+        c.animate(
+          [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
+          { duration: 480, easing: 'cubic-bezier(.2,.8,.2,1)' }
+        );
+      }
+    } else {
+      c.animate(
+        [{ opacity: 0, transform: 'translateY(10px) scale(.96)' }, { opacity: 1, transform: 'none' }],
+        { duration: 400, easing: 'ease-out' }
+      );
+    }
+    if (prevStatus[id] !== undefined && prevStatus[id] !== c.dataset.status) {
+      c.classList.add('changed');
+    }
+  });
+
+  // 4. remember statuses for next diff
+  prevStatus = {};
+  tasks.forEach(t => (prevStatus[t.id] = t.status));
+}
+
+// ---------------- demo cleanup ----------------
+async function cleanupRun(yes) {
+  document.querySelectorAll('#cleanup-card button').forEach(b => (b.disabled = true));
+  await api(yes ? '/api/cleanup' : '/api/finish', { method: 'POST' });
+  refresh();
+}
+function renderCleanup(phase, tasks) {
+  const sec = document.getElementById('cleanup-section');
+  const card = document.getElementById('cleanup-card');
+  if (!['awaiting_cleanup', 'cleaning', 'cleaned'].includes(phase)) {
+    sec.style.display = 'none';
+    return;
+  }
+  sec.style.display = '';
+  if (phase === 'cleaning') {
+    card.innerHTML = '<p class="row"><span class="spinner"></span> &nbsp;Cleaning up — deleting Linear issues, branches, and PRs…</p>';
+    return;
+  }
+  if (phase === 'cleaned') {
+    card.innerHTML = '<h3>✅ Demo cleaned</h3><p>Linear issues + project deleted, branches and PRs removed, and the base branch restored to the original scaffold. You can run the demo again.</p>';
+    return;
+  }
+  // awaiting_cleanup
+  const issues = tasks.filter(t => t.linear_identifier).length;
+  const branches = tasks.filter(t => t.branch).length;
+  const prs = tasks.filter(t => t.pr_number).length;
+  card.innerHTML = `
+    <h3>🧹 Clean up this demo run?</h3>
+    <p>This will permanently delete everything this run created and restore the
+       original scaffold:</p>
+    <p style="color:var(--text)">
+      • ${issues} Linear issue(s) + the run's project<br>
+      • ${prs} pull request(s) closed<br>
+      • ${branches} branch(es) deleted (remote + local)<br>
+      • base branch reset to its pre-run state
+    </p>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" id="cl-yes">🧹 Clean up &amp; reset</button>
+      <button id="cl-no">Keep everything</button>
+    </div>`;
+  document.getElementById('cl-yes').onclick = () => cleanupRun(true);
+  document.getElementById('cl-no').onclick = () => cleanupRun(false);
+}
+
+// ---------------- main poll ----------------
+async function refresh() {
+  let s;
+  try { s = await api('/api/state'); } catch { return; }
+  const phase = s.run.phase;
+  renderRail(phase);
+
+  const meta = s.run.meta || {};
+  if (meta.project_summary) {
+    document.getElementById('summary-section').style.display = '';
+    document.getElementById('summary').textContent = meta.project_summary;
+  }
+  const links = [];
+  if (meta.linear_project_url)
+    links.push(`<a href="${meta.linear_project_url}" target="_blank">Linear project ↗</a>`);
+  document.getElementById('links').innerHTML = links.join(' · ');
+
+  if (s.epics.length) {
+    document.getElementById('epics-section').style.display = '';
+    renderEpics(s.epics, phase);
+  }
+  if (s.tasks.length) {
+    document.getElementById('board-section').style.display = '';
+    renderBoard(s.tasks);
+    const cost = s.tasks.reduce((a, t) => a + (t.cost_usd || 0), 0);
+    document.getElementById('board-cost').textContent = `· ~$${cost.toFixed(2)} agent cost`;
+  }
+
+  renderCleanup(phase, s.tasks);
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
