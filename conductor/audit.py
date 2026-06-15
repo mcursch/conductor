@@ -11,6 +11,7 @@ import asyncio
 import logging
 import re
 import subprocess
+from collections.abc import Callable
 
 from .agents import auditor, prompts
 from .config import Config
@@ -18,6 +19,17 @@ from .config import Config
 log = logging.getLogger("conductor")
 
 _SEVERITY_ORDER = {"blocker": 0, "major": 1, "minor": 2}
+
+# Short labels for the live progress display (one chip per work unit).
+_LENS_LABELS = {
+    "breakage": "🔴 Breakage",
+    "incomplete": "🧩 Completeness",
+    "bugs": "🐛 Bugs & security",
+    "todo": "📝 TODO scan",
+}
+# Rough turn count a lens takes, used only to animate its progress chunk while
+# it runs. The chunk caps below 100% until the lens actually completes.
+_EXPECTED_TURNS = 25
 _CATEGORY_TITLES = {
     "breakage": "🔴 Currently broken",
     "missing": "🧩 Unfinished / needs implementing",
@@ -72,7 +84,20 @@ def scan_todos(repo_path) -> list[dict]:
     return findings
 
 
-async def run_audit(cfg: Config) -> dict:
+async def run_audit(
+    cfg: Config,
+    on_progress: Callable[[list[dict], dict], None] | None = None,
+) -> dict:
+    """Audit the repo across all lenses, merging findings and the TODO scan.
+
+    Findings stream in as each unit of work completes rather than all at once:
+    `on_progress(findings_so_far, progress)` is called whenever a lens starts,
+    advances a turn, or finishes — letting a caller surface results live and
+    drive a progress bar. `progress` is {"percent": int, "lenses": [...]}, where
+    each lens carries its key/label/status/turns/found. The TODO scan runs first
+    so its results appear instantly; the agent lenses run concurrently and land
+    independently. The return value is unchanged: {"findings": [...], "cost": ...}.
+    """
     dims = prompts.AUDIT_DIMENSIONS
     log.info(
         "Auditing %s across %d lenses with %s ...",
@@ -80,24 +105,74 @@ async def run_audit(cfg: Config) -> dict:
         len(dims),
         cfg.auditor_model,
     )
-    results = await asyncio.gather(*(auditor.audit_dimension(cfg, d) for d in dims))
 
-    findings: list[dict] = []
-    cost = 0.0
-    for found, c in results:
-        findings.extend(found)
-        cost += c
+    # One progress unit per agent lens plus the deterministic TODO scan.
+    units: dict[str, dict] = {
+        d["key"]: {"key": d["key"], "status": "pending", "turns": 0, "found": 0}
+        for d in dims
+    }
+    units["todo"] = {"key": "todo", "status": "pending", "turns": 0, "found": 0}
 
-    # Deterministic TODO scan (free — no agent), merged alongside the lenses.
+    # Findings keyed by source so a unit can update its own slice in place.
+    findings_by_source: dict[str, list[dict]] = {}
+
+    def merged_findings() -> list[dict]:
+        out: list[dict] = []
+        for v in findings_by_source.values():
+            out.extend(v)
+        out.sort(
+            key=lambda f: (_SEVERITY_ORDER.get(f.get("severity"), 3), f.get("file", ""))
+        )
+        return out
+
+    def percent() -> int:
+        frac = 0.0
+        for u in units.values():
+            if u["status"] == "done":
+                frac += 1.0
+            elif u["status"] == "running":
+                frac += min(u["turns"] / _EXPECTED_TURNS, 0.9)
+        return int(100 * frac / len(units))
+
+    def push() -> None:
+        if on_progress is None:
+            return
+        lenses = [
+            {**units[k], "label": _LENS_LABELS.get(k, k)}
+            for k in list(units)
+        ]
+        on_progress(merged_findings(), {"percent": percent(), "lenses": lenses})
+
+    # TODO scan: deterministic and instant, so it surfaces before any agent.
+    units["todo"]["status"] = "running"
+    push()
     todos = scan_todos(cfg.repo_path)
     if todos:
         log.info("TODO scan found %d marker comment(s).", len(todos))
-    findings.extend(todos)
+    findings_by_source["todo"] = todos
+    units["todo"].update(status="done", found=len(todos))
+    push()
 
-    findings.sort(
-        key=lambda f: (_SEVERITY_ORDER.get(f.get("severity"), 3), f.get("file", ""))
-    )
-    return {"findings": findings, "cost": cost}
+    def on_turn(key: str, n: int) -> None:
+        units[key]["turns"] = n
+        push()
+
+    async def run_lens(d: dict) -> float:
+        units[d["key"]]["status"] = "running"
+        push()
+        found, c = await auditor.audit_dimension(
+            cfg, d, on_turn=lambda n, key=d["key"]: on_turn(key, n)
+        )
+        findings_by_source[d["key"]] = found
+        units[d["key"]].update(status="done", found=len(found))
+        push()
+        return c
+
+    cost = 0.0
+    for task in asyncio.as_completed([run_lens(d) for d in dims]):
+        cost += await task
+
+    return {"findings": merged_findings(), "cost": cost}
 
 
 def finding_to_task(finding: dict) -> dict:

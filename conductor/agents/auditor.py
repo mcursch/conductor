@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ..config import Config
@@ -10,9 +11,16 @@ from . import prompts
 from .runner import READ_ONLY_TOOLS, run_agent
 
 
-async def audit_dimension(cfg: Config, dimension: dict) -> tuple[list[dict], float]:
+async def audit_dimension(
+    cfg: Config,
+    dimension: dict,
+    on_turn: Callable[[int], None] | None = None,
+) -> tuple[list[dict], float]:
     """Run one audit lens. Returns (findings, cost_usd). Never raises — a lens
-    that can't be parsed contributes no findings rather than failing the audit."""
+    that can't be parsed contributes no findings rather than failing the audit.
+
+    `on_turn(n)` is called with the running turn count as the agent works, so
+    callers can surface live progress during the multi-minute lens run."""
     spec_section = ""
     if cfg.spec_path:
         spec_text = Path(cfg.spec_path).read_text(encoding="utf-8")
@@ -33,6 +41,7 @@ async def audit_dimension(cfg: Config, dimension: dict) -> tuple[list[dict], flo
             allowed_tools=READ_ONLY_TOOLS,
             max_turns=60,
             effort=cfg.auditor_effort,
+            on_turn=on_turn,
         )
         total_cost += result.cost_usd
         try:

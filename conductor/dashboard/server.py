@@ -48,12 +48,14 @@ def create_app(state: StateStore, run_id: str) -> FastAPI:
     def get_audit():
         run = state.get_run(run_id)
         meta = run["meta"]
+        audit = meta.get("audit", {})
         return {
             "phase": run["phase"],
-            "repo": meta.get("audit", {}).get("repo", ""),
-            "done": meta.get("audit", {}).get("done", False),
-            "findings": meta.get("audit", {}).get("findings", []),
-            "cost": meta.get("audit", {}).get("cost", 0),
+            "repo": audit.get("repo", ""),
+            "done": audit.get("done", False),
+            "findings": audit.get("findings", []),
+            "progress": audit.get("progress", {}),
+            "cost": audit.get("cost", 0),
         }
 
     @app.post("/api/epics/{epic_id}/decision")

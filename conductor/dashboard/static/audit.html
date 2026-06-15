@@ -48,6 +48,20 @@
   @keyframes spin{to{transform:rotate(360deg);}}
   .muted{color:var(--muted);}
   a{color:var(--accent);text-decoration:none;}
+  #progress{margin:4px 0 22px;}
+  .bar{height:8px;background:var(--panel2);border:1px solid var(--border);
+       border-radius:99px;overflow:hidden;}
+  .bar .fill{height:100%;width:0;border-radius:99px;
+       background:linear-gradient(90deg,var(--accent),var(--purple));
+       transition:width .6s ease;}
+  .lenses{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px;}
+  .chip{font-size:12px;padding:3px 11px;border-radius:99px;border:1px solid var(--border);
+        color:var(--muted);display:inline-flex;align-items:center;gap:6px;}
+  .chip.run{color:var(--accent);border-color:var(--accent);}
+  .chip.done{color:var(--ok);border-color:var(--ok);}
+  .chip .dot{width:6px;height:6px;border-radius:50%;background:currentColor;}
+  .chip.run .dot{animation:pulse 1s ease-in-out infinite;}
+  @keyframes pulse{50%{opacity:.25;}}
 </style>
 </head>
 <body>
@@ -58,6 +72,7 @@
   <span id="status" class="muted"></span>
 </header>
 <main>
+  <div id="progress" style="display:none"></div>
   <div id="summary"></div>
   <div id="body"></div>
 </main>
@@ -77,21 +92,51 @@ function el(html){const t=document.createElement('template');t.innerHTML=html.tr
 function render(d){
   document.getElementById('repo').textContent = d.repo ? d.repo : '';
   const status = document.getElementById('status');
+  const prog = document.getElementById('progress');
+  const p = d.progress || {};
+
+  // Header status + progress bar reflect the live run; findings render below
+  // regardless of completion, so they pop in as each lens lands.
+  if(d.done){
+    status.textContent = `done · ~$${(d.cost||0).toFixed(2)}`;
+    prog.style.display = 'none';
+  } else if(p.lenses && p.lenses.length){
+    status.innerHTML = `<span class="spinner"></span> &nbsp;auditing… ${p.percent||0}%`;
+    renderProgress(prog, p);
+  } else {
+    status.innerHTML = '<span class="spinner"></span> &nbsp;starting…';
+  }
+
+  renderFindings(d.findings||[], d.done);
+}
+
+function renderProgress(container, p){
+  container.style.display = 'block';
+  let fill = container.querySelector('.fill');
+  if(!fill){
+    container.innerHTML = '<div class="bar"><div class="fill"></div></div><div class="lenses"></div>';
+    fill = container.querySelector('.fill');
+  }
+  fill.style.width = (p.percent||0) + '%';
+  const ls = container.querySelector('.lenses');
+  ls.innerHTML = '';
+  for(const l of p.lenses){
+    const cls = l.status==='done' ? 'done' : l.status==='running' ? 'run' : 'pend';
+    const count = l.status==='done' ? ` · ${l.found}` : '';
+    ls.appendChild(el(`<span class="chip ${cls}"><span class="dot"></span>${l.label||l.key}${count}</span>`));
+  }
+}
+
+function renderFindings(list, done){
   const summary = document.getElementById('summary');
   const body = document.getElementById('body');
+  const f = list.slice().sort((a,b)=>(SEV_ORDER[a.severity]??3)-(SEV_ORDER[b.severity]??3));
 
-  if(!d.done){
-    status.innerHTML = '<span class="spinner"></span> &nbsp;auditing…';
-    if(!body.dataset.seeded){ body.innerHTML = '<p class="muted">Running breakage, completeness, and bug lenses…</p>'; }
-    return;
-  }
-  status.textContent = `done · ~$${(d.cost||0).toFixed(2)}`;
-  body.dataset.seeded = '1';
-
-  const f = (d.findings||[]).slice().sort((a,b)=>(SEV_ORDER[a.severity]??3)-(SEV_ORDER[b.severity]??3));
   if(f.length===0){
     summary.innerHTML='';
-    body.innerHTML = '<div class="card"><div class="title">No flaws found across all lenses 🎉</div></div>';
+    body.innerHTML = done
+      ? '<div class="card"><div class="title">No flaws found across all lenses 🎉</div></div>'
+      : '<p class="muted">No findings yet…</p>';
     return;
   }
 
@@ -100,7 +145,7 @@ function render(d){
   for(const x of f){ counts[x.severity] = (counts[x.severity]||0)+1; }
   summary.innerHTML = '';
   const wrap = el('<div class="summary"></div>');
-  wrap.appendChild(metric('total', f.length, 'findings'));
+  wrap.appendChild(metric('total', f.length, done ? 'findings' : 'so far'));
   for(const s of ['blocker','major','minor']) if(counts[s]) wrap.appendChild(metric(s, counts[s], s));
   summary.appendChild(wrap);
 

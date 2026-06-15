@@ -186,7 +186,20 @@ def cmd_audit(args) -> None:
     state.update_meta(run_id, dashboard_port=port)
     print(f"\n  Audit dashboard: http://localhost:{port}/audit\n", flush=True)
 
-    result = asyncio.run(run_audit(cfg))
+    # Stream findings into the dashboard as each lens lands, with live progress.
+    def on_progress(findings: list[dict], progress: dict) -> None:
+        state.update_meta(
+            run_id,
+            audit={
+                "findings": findings,
+                "progress": progress,
+                "cost": 0,
+                "repo": cfg.repo_path.name,
+                "done": False,
+            },
+        )
+
+    result = asyncio.run(run_audit(cfg, on_progress=on_progress))
     state.update_meta(
         run_id,
         audit={

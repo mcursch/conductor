@@ -6,6 +6,7 @@ context window) in the given working directory and returns the final text.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,6 +41,7 @@ async def run_agent(
     allowed_tools: list[str],
     max_turns: int | None = None,
     effort: str | None = None,
+    on_turn: Callable[[int], None] | None = None,
 ) -> AgentResult:
     options = ClaudeAgentOptions(
         system_prompt=system_prompt,
@@ -53,12 +55,16 @@ async def run_agent(
     )
 
     last_text = ""
+    turns = 0
     result: ResultMessage | None = None
     async for message in query(prompt=prompt, options=options):
         if isinstance(message, AssistantMessage):
+            turns += 1
             for block in message.content:
                 if isinstance(block, TextBlock) and block.text.strip():
                     last_text = block.text
+            if on_turn is not None:
+                on_turn(turns)
         elif isinstance(message, ResultMessage):
             result = message
 
